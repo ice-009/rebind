@@ -36,3 +36,6 @@ packages = ["rebind"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+
+[tool.hatch.build.targets.sdist]
+include = ["rebind", "tests/*.py", "tests/fixtures", "README.md", "LICENSE", "CHANGELOG.md"]

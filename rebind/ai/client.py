@@ -84,7 +84,7 @@ def credentials_available() -> bool:
 
 
 def describe_provider() -> str:
-    """Human-readable label for the UI/CLI, e.g. 'Gemini (gemini-flash-latest)'."""
+    """Human-readable label for the UI/CLI, e.g. 'Gemini (newest Flash)'."""
     name = provider_name()
     if name == "gemini":
         pinned = os.environ.get("REBIND_GEMINI_MODEL")

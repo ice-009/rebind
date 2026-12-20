@@ -7,3 +7,5 @@ work/
 !tests/fixtures/*.epub
 .env
 tests/samples/
+tests/out/
+dist/
