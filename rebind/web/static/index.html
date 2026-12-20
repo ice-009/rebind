@@ -1,0 +1,220 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>Rebind</title>
+  <meta name="description" content="Turn messy PDFs and EPUBs into clean, beautifully structured ebooks.">
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect x='5' y='3' width='22' height='26' rx='3' fill='%238c2f39'/%3E%3Crect x='9' y='3' width='2' height='26' fill='%23f6f1e7' opacity='.6'/%3E%3C/svg%3E">
+  <link rel="stylesheet" href="/static/style.css">
+  <script type="module" src="/static/app.js"></script>
+</head>
+<body>
+  <a class="skip" href="#main">Skip to content</a>
+  <header class="masthead">
+    <a class="brand" href="/" aria-label="Rebind home">
+      <svg class="brand-mark" viewBox="0 0 32 32" aria-hidden="true"><rect x="5" y="3" width="22" height="26" rx="3"/><rect class="spine" x="9" y="3" width="2" height="26"/></svg>
+      <span>Rebind</span>
+    </a>
+    <p class="tagline">Messy PDFs and EPUBs in, well-made ebooks out.</p>
+    <button type="button" class="link-button" id="start-over" hidden>Start over</button>
+  </header>
+
+  <main id="main" tabindex="-1">
+    <!-- 1. Upload ---------------------------------------------------------------->
+    <section id="view-upload" class="view" aria-labelledby="upload-heading">
+      <h1 id="upload-heading" class="display">Give your book a proper binding.</h1>
+      <p class="lede">Drop in a PDF or a badly converted EPUB. Rebind finds the chapters, cleans up the text,
+        looks up the official title, author and cover, and hands you an EPUB ready for Kindle or Apple Books.</p>
+
+      <div id="dropzone" class="dropzone" tabindex="0" role="button"
+           aria-describedby="dropzone-hint" aria-label="Choose a PDF or EPUB file, or drop one here">
+        <svg class="dz-icon" viewBox="0 0 48 48" aria-hidden="true">
+          <path d="M12 6h17l9 9v27a2 2 0 0 1-2 2H12a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2z" fill="none" stroke="currentColor" stroke-width="2"/>
+          <path d="M29 6v9h9" fill="none" stroke="currentColor" stroke-width="2"/>
+          <path d="M24 35V22m-6 6 6-6 6 6" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+        </svg>
+        <p class="dz-title">Drop a book here</p>
+        <p class="dz-sub" id="dropzone-hint">or <span class="fake-link">choose a file</span> · PDF or EPUB, up to <span id="max-mb">200</span> MB</p>
+        <div class="dz-uploading" hidden>
+          <p class="dz-file"></p>
+          <div class="bar" role="progressbar" aria-label="Upload progress" aria-valuemin="0" aria-valuemax="100"><span></span></div>
+        </div>
+        <input id="file-input" type="file" accept=".pdf,.epub,application/pdf,application/epub+zip" hidden>
+      </div>
+
+      <fieldset class="toggles">
+        <legend class="visually-hidden">Options</legend>
+        <label class="switch">
+          <input type="checkbox" id="opt-ai" checked>
+          <span class="switch-track" aria-hidden="true"></span>
+          <span class="switch-text">Use AI <small id="ai-hint">needs ANTHROPIC_API_KEY</small></span>
+        </label>
+        <label class="switch">
+          <input type="checkbox" id="opt-online" checked>
+          <span class="switch-track" aria-hidden="true"></span>
+          <span class="switch-text">Look up official metadata online <small>Open Library &amp; Google Books</small></span>
+        </label>
+      </fieldset>
+
+      <ol class="how">
+        <li><strong>Read</strong> the text and images, joining broken lines and hyphens.</li>
+        <li><strong>Find chapters</strong>, front and back matter; strip page numbers and running headers.</li>
+        <li><strong>Match the book</strong> to its official title, author and cover.</li>
+        <li><strong>Review &amp; build</strong> a clean EPUB with a real table of contents.</li>
+      </ol>
+      <p class="privacy">Your file stays on this computer. Only the guessed title, author and ISBN are sent to
+        Open Library / Google Books, and a compact outline of the text to Claude when AI is on.</p>
+    </section>
+
+    <!-- 2. Progress -------------------------------------------------------------->
+    <section id="view-progress" class="view" aria-labelledby="progress-heading" hidden>
+      <h1 id="progress-heading" class="display">Reading <span id="progress-file"></span></h1>
+      <ol class="steps" id="steps">
+        <li data-stage="ingest"><span class="step-dot" aria-hidden="true"></span><div><p class="step-name">Reading</p><p class="step-msg"></p></div></li>
+        <li data-stage="structure"><span class="step-dot" aria-hidden="true"></span><div><p class="step-name">Finding chapters</p><p class="step-msg"></p></div></li>
+        <li data-stage="metadata"><span class="step-dot" aria-hidden="true"></span><div><p class="step-name">Finding official title &amp; cover</p><p class="step-msg"></p></div></li>
+      </ol>
+      <div class="bar big" id="progress-bar" role="progressbar" aria-label="Analysis progress" aria-valuemin="0" aria-valuemax="100"><span></span></div>
+      <p class="status-line" id="progress-status" aria-live="polite"></p>
+      <div class="error-box" id="progress-error" role="alert" hidden>
+        <p class="error-title">Something went wrong</p>
+        <pre class="error-text"></pre>
+        <button type="button" class="button" data-action="restart">Try another file</button>
+      </div>
+    </section>
+
+    <!-- 3. Review & build -------------------------------------------------------->
+    <section id="view-review" class="view wide" aria-labelledby="review-heading" hidden>
+      <div class="review-head">
+        <div>
+          <p class="eyebrow">Review</p>
+          <h1 id="review-heading" class="display small">Check the details, then build.</h1>
+        </div>
+        <p class="source-note" id="source-note"></p>
+      </div>
+      <div class="notices" id="notices"></div>
+
+      <div class="review-grid">
+        <!-- Left: cover + metadata -->
+        <section class="panel meta-panel" aria-labelledby="meta-heading">
+          <h2 id="meta-heading" class="panel-title">Book details</h2>
+          <div class="cover-wrap">
+            <button type="button" class="cover" id="cover-button" aria-describedby="cover-hint">
+              <img id="cover-img" alt="" hidden>
+              <span class="cover-placeholder" id="cover-placeholder"><span class="cp-title"></span><span class="cp-author"></span></span>
+              <span class="cover-overlay">Change cover</span>
+            </button>
+            <p class="hint" id="cover-hint">Click or drop an image to use your own cover.</p>
+            <input type="file" id="cover-input" accept="image/jpeg,image/png,image/webp,image/gif" hidden>
+          </div>
+          <p class="match-badge" id="match-badge"></p>
+
+          <form id="meta-form" class="meta-form" novalidate>
+            <div class="field span2"><label for="m-title">Title</label><input id="m-title" name="title" required autocomplete="off"></div>
+            <div class="field span2"><label for="m-subtitle">Subtitle</label><input id="m-subtitle" name="subtitle" autocomplete="off"></div>
+            <div class="field span2"><label for="m-authors">Authors <small>separate with commas</small></label><input id="m-authors" name="authors" autocomplete="off"></div>
+            <div class="field"><label for="m-series">Series</label><input id="m-series" name="series" autocomplete="off"></div>
+            <div class="field narrow"><label for="m-series-index">No.</label><input id="m-series-index" name="series_index" inputmode="decimal" autocomplete="off"></div>
+            <div class="field span2"><label for="m-publisher">Publisher</label><input id="m-publisher" name="publisher" autocomplete="off"></div>
+            <div class="field"><label for="m-year">Year</label><input id="m-year" name="published_date" autocomplete="off" placeholder="YYYY"></div>
+            <div class="field narrow"><label for="m-language">Language</label><input id="m-language" name="language" autocomplete="off" placeholder="en"></div>
+            <div class="field span2"><label for="m-isbn">ISBN</label><input id="m-isbn" name="isbn" inputmode="numeric" autocomplete="off"></div>
+            <div class="field span2"><label for="m-description">Description</label><textarea id="m-description" name="description" rows="5"></textarea></div>
+            <p class="save-state span2" id="save-state" aria-live="polite"></p>
+          </form>
+
+          <div class="candidates" id="candidates-wrap" hidden>
+            <h3 class="sub-title">Other matches</h3>
+            <p class="hint">Not the right edition? Pick another match to swap the details and cover.</p>
+            <div class="chips" id="candidates" role="list"></div>
+          </div>
+        </section>
+
+        <!-- Middle: chapters -->
+        <section class="panel chapters-panel" aria-labelledby="chapters-heading">
+          <div class="panel-head">
+            <h2 id="chapters-heading" class="panel-title">Contents</h2>
+            <p class="hint" id="chapters-summary"></p>
+          </div>
+          <ol class="sections" id="sections" aria-describedby="sections-help"></ol>
+          <p class="hint" id="sections-help">Edit titles in place. Use the arrows to nest a chapter under a part,
+            merge a section into the one above, or leave it out of the book.</p>
+        </section>
+
+        <!-- Right: preview -->
+        <section class="panel preview-panel" aria-labelledby="preview-heading">
+          <div class="panel-head">
+            <h2 id="preview-heading" class="panel-title">Preview</h2>
+            <p class="hint" id="preview-caption"></p>
+          </div>
+          <div class="preview-frame-wrap">
+            <iframe id="preview" title="Section preview" sandbox="" loading="lazy"></iframe>
+          </div>
+        </section>
+      </div>
+
+      <!-- Build -->
+      <section class="panel build-panel" aria-labelledby="build-heading">
+        <h2 id="build-heading" class="panel-title">Build</h2>
+        <form id="build-form" class="build-form">
+          <fieldset class="themes">
+            <legend>Style</legend>
+            <label class="theme-card theme-classic">
+              <input type="radio" name="theme" value="classic" checked>
+              <span class="theme-sample" aria-hidden="true"><span class="ts-label">Chapter One</span><span class="ts-title">The Old House</span><span class="ts-text">It was a bright cold day in April, and the clocks were striking thirteen.</span></span>
+              <span class="theme-name">Classic</span><span class="theme-desc">Old-style serif, centred headings, ornament</span>
+            </label>
+            <label class="theme-card theme-modern">
+              <input type="radio" name="theme" value="modern">
+              <span class="theme-sample" aria-hidden="true"><span class="ts-label">Chapter One</span><span class="ts-title">The Old House</span><span class="ts-text">It was a bright cold day in April, and the clocks were striking thirteen.</span></span>
+              <span class="theme-name">Modern</span><span class="theme-desc">Sans headings, crisp rules, airy text</span>
+            </label>
+            <label class="theme-card theme-minimal">
+              <input type="radio" name="theme" value="minimal">
+              <span class="theme-sample" aria-hidden="true"><span class="ts-label">Chapter One</span><span class="ts-title">The Old House</span><span class="ts-text">It was a bright cold day in April, and the clocks were striking thirteen.</span></span>
+              <span class="theme-name">Minimal</span><span class="theme-desc">Quiet and plain; your reader's font</span>
+            </label>
+          </fieldset>
+          <fieldset class="toggles compact">
+            <legend>Typography</legend>
+            <label class="switch"><input type="checkbox" name="drop_caps" checked><span class="switch-track" aria-hidden="true"></span><span class="switch-text">Drop caps</span></label>
+            <label class="switch"><input type="checkbox" name="justify" checked><span class="switch-track" aria-hidden="true"></span><span class="switch-text">Justify text</span></label>
+            <label class="switch"><input type="checkbox" name="include_toc_page" checked><span class="switch-track" aria-hidden="true"></span><span class="switch-text">Contents page</span></label>
+          </fieldset>
+          <div class="build-actions">
+            <button type="submit" class="button primary" id="build-button">Build EPUB</button>
+            <div class="build-progress" id="build-progress" hidden>
+              <div class="bar" role="progressbar" aria-label="Build progress" aria-valuemin="0" aria-valuemax="100"><span></span></div>
+              <p class="status-line" aria-live="polite"></p>
+            </div>
+          </div>
+        </form>
+
+        <div class="result" id="result" hidden>
+          <div class="result-main">
+            <a class="button primary download" id="download" href="#" download>Download EPUB</a>
+            <p class="result-name" id="result-name"></p>
+          </div>
+          <div class="tips">
+            <p><strong>Kindle:</strong> email the file to your <code>@kindle.com</code> address, or drag it into the
+              Send to Kindle app or amazon.com/sendtokindle.</p>
+            <p><strong>Apple Books:</strong> open the file on your Mac, iPhone or iPad.</p>
+          </div>
+          <div class="problems" id="problems" hidden>
+            <p class="problems-title"></p>
+            <ul></ul>
+          </div>
+        </div>
+        <div class="error-box" id="build-error" role="alert" hidden>
+          <p class="error-title">The build failed</p>
+          <pre class="error-text"></pre>
+        </div>
+      </section>
+    </section>
+  </main>
+
+  <div class="toasts" id="toasts" aria-live="assertive" aria-atomic="true"></div>
+</body>
+</html>
