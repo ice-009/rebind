@@ -6,3 +6,4 @@ work/
 *.epub
 !tests/fixtures/*.epub
 .env
+tests/samples/
