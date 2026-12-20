@@ -27,14 +27,24 @@ and cover, a real table of contents, and works with Kindle (Send to Kindle) and 
 
 ## Quickstart
 
-```sh
-uv venv && source .venv/bin/activate
-uv pip install -e .
-echo 'GEMINI_API_KEY=...' >> .env       # optional: better chapter detection (see below)
+No install needed if you have [uv](https://docs.astral.sh/uv/):
 
-rebind serve                             # then open http://127.0.0.1:8000
-# or
-rebind convert "messy book.pdf"          # writes "Author - Title.epub" next to it
+```sh
+uvx rebind serve                         # then open http://127.0.0.1:8000
+uvx rebind convert "messy book.pdf"      # writes "Author - Title.epub" next to it
+```
+
+Or install it: `pipx install rebind` (or `pip install rebind`). Or run it with Docker:
+
+```sh
+docker run -p 8000:8000 -e GEMINI_API_KEY=... ghcr.io/ice-009/rebind
+```
+
+From source:
+
+```sh
+git clone https://github.com/ice-009/rebind && cd rebind
+uv venv && uv pip install -e '.[dev]' && .venv/bin/rebind serve
 ```
 
 `python -m rebind ...` works the same as `rebind ...`.
