@@ -11,7 +11,7 @@ and cover, a real table of contents, and works with Kindle (Send to Kindle) and 
   dedication, preface) and back matter (acknowledgments, notes, index). It uses Claude when
   `ANTHROPIC_API_KEY` is set and falls back to heuristics otherwise. If the file has its own
   outline or TOC, Rebind uses that.
-- **Cleans the text.** It removes running headers, page numbers, watermarks ("OceanofPDF.com")
+- **Cleans the text.** It removes running headers, page numbers, converter watermarks
   and the old printed contents page. It also joins hyphenated words and broken lines.
 - **Uses the official metadata.** It looks up the title, subtitle, authors, publisher, year,
   ISBN, series, description and cover on Open Library and Google Books. If none of those
