@@ -11,7 +11,11 @@ import tempfile
 import time
 
 from rebind import pipeline
+from rebind.ai.client import credentials_available, describe_provider
+from rebind.env import load_env
 from rebind.models import BuildOptions
+
+NO_KEY = "set GEMINI_API_KEY (free at aistudio.google.com) or ANTHROPIC_API_KEY"
 
 STAGE_NAMES = {
     "ingest": "Reading",
@@ -126,9 +130,10 @@ def cmd_convert(args) -> int:
         return 2
 
     use_ai = not args.no_ai
-    if use_ai and not os.environ.get("ANTHROPIC_API_KEY"):
-        print("AI is off (ANTHROPIC_API_KEY is not set); finding chapters with heuristics.",
-              file=sys.stderr)
+    if use_ai and not credentials_available():
+        print(f"AI is off ({NO_KEY}); finding chapters with heuristics.", file=sys.stderr)
+    elif use_ai:
+        print(f"AI: {describe_provider()}", file=sys.stderr)
     if args.offline:
         print("Offline: skipping the online title/author/cover lookup.", file=sys.stderr)
 
@@ -186,8 +191,10 @@ def cmd_serve(args) -> int:
 
     app = create_app(args.workroot)
     print(f"Rebind is running at http://{args.host}:{args.port}  (Ctrl+C to stop)")
-    if not os.environ.get("ANTHROPIC_API_KEY"):
-        print("AI is off (ANTHROPIC_API_KEY is not set); chapters will be found with heuristics.")
+    if credentials_available():
+        print(f"AI: {describe_provider()}")
+    else:
+        print(f"AI is off ({NO_KEY}); chapters will be found with heuristics.")
     uvicorn.run(app, host=args.host, port=args.port, log_level="warning")
     return 0
 
@@ -228,6 +235,7 @@ def build_parser() -> argparse.ArgumentParser:
 
 
 def main(argv: list[str] | None = None) -> int:
+    load_env()
     parser = build_parser()
     args = parser.parse_args(argv)
     if not getattr(args, "func", None):

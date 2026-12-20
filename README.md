@@ -8,8 +8,8 @@ and cover, a real table of contents, and works with Kindle (Send to Kindle) and 
 ## Features
 
 - **Finds the structure.** Rebind detects chapters, parts, front matter (title page, copyright,
-  dedication, preface) and back matter (acknowledgments, notes, index). It uses Claude when
-  `ANTHROPIC_API_KEY` is set and falls back to heuristics otherwise. If the file has its own
+  dedication, preface) and back matter (acknowledgments, notes, index). It uses an AI model
+  (Gemini, free key, or Claude) when an API key is set and falls back to heuristics otherwise. If the file has its own
   outline or TOC, Rebind uses that.
 - **Cleans the text.** It removes running headers, page numbers, converter watermarks
   and the old printed contents page. It also joins hyphenated words and broken lines.
@@ -30,7 +30,7 @@ and cover, a real table of contents, and works with Kindle (Send to Kindle) and 
 ```sh
 uv venv && source .venv/bin/activate
 uv pip install -e .
-export ANTHROPIC_API_KEY=sk-ant-...     # optional: better chapter detection
+echo 'GEMINI_API_KEY=...' >> .env       # optional: better chapter detection (see below)
 
 rebind serve                             # then open http://127.0.0.1:8000
 # or
@@ -38,6 +38,22 @@ rebind convert "messy book.pdf"          # writes "Author - Title.epub" next to 
 ```
 
 `python -m rebind ...` works the same as `rebind ...`.
+
+### AI (optional, free)
+
+Rebind works without any AI key, using heuristics. With a key, a model reads a compact outline of
+the book and finds chapters, junk lines and clean titles much more reliably.
+
+- **Gemini (free):** create a key at <https://aistudio.google.com/apikey>, then put
+  `GEMINI_API_KEY=...` in a `.env` file in the folder you run Rebind from (or in
+  `~/.config/rebind/.env`). The free tier's rate limits are plenty for a few books a day; Rebind
+  waits and retries when it hits one. Override the model with `REBIND_GEMINI_MODEL`.
+  Note: on Google's free tier, prompts may be used to improve Google's products and may be read
+  by human reviewers (see the [Gemini API terms](https://ai.google.dev/terms)). Use a paid key
+  if that matters to you.
+- **Claude:** `ANTHROPIC_API_KEY=...` (model via `REBIND_MODEL`, default `claude-opus-5-5`).
+
+If both keys are set, Gemini is used; force one with `REBIND_AI_PROVIDER=gemini|anthropic|none`.
 
 ### `rebind convert`
 
@@ -82,7 +98,7 @@ than 24 hours are deleted when the server starts.
  └──────┬───────┘
         ▼
  ┌──────────────┐   BookStructure: sections (kind, label, title, level, block range),
- │ 2. structure │   junk blocks to drop. Claude reads a compact outline of the text,
+ │ 2. structure │   junk blocks to drop. The AI reads a compact outline of the text,
  └──────┬───────┘   or heuristics are used
         ▼
  ┌──────────────┐   BookMetadata + candidates: Open Library / Google Books lookup,
@@ -128,7 +144,7 @@ Your files never leave your computer. Rebind sends only these things:
 
 - **Open Library and Google Books** (only when the online lookup is on): the guessed title,
   author and ISBN, so it can find the official metadata and cover.
-- **Claude, through the Anthropic API** (only when AI is on and `ANTHROPIC_API_KEY` is set):
+- **Your AI provider, Gemini or Claude** (only when AI is on and a key is set):
   a compact outline of the text (heading candidates and short excerpts) so it can find the
   chapters. The full book is not sent.
 

@@ -6,7 +6,7 @@ WORKDIR /app
 COPY pyproject.toml README.md LICENSE ./
 COPY rebind ./rebind
 RUN pip install --no-cache-dir .
-ENV REBIND_HOME=/data
+ENV REBIND_WORKROOT=/data
 VOLUME /data
 EXPOSE 8000
 CMD ["rebind", "serve", "--host", "0.0.0.0", "--port", "8000"]

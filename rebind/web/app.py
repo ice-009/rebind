@@ -14,6 +14,8 @@ from fastapi.responses import FileResponse, HTMLResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import ValidationError
 
+from rebind.env import load_env
+from rebind.ai.client import credentials_available, describe_provider
 from rebind.models import BuildOptions, FRONT_MATTER, BACK_MATTER
 from rebind.web.editing import SECTION_KINDS, AnalysisEdit, EditError, apply_edit
 from rebind.web.jobs import ACTIVE, Job, JobStore
@@ -51,6 +53,7 @@ def _sniff_image(head: bytes) -> str | None:
 
 
 def create_app(workroot: str | None = None) -> FastAPI:
+    load_env()
     root = workroot or os.environ.get("REBIND_WORKROOT") or DEFAULT_ROOT
 
     @asynccontextmanager
@@ -126,7 +129,7 @@ def create_app(workroot: str | None = None) -> FastAPI:
 
     @app.get("/api/config")
     def config():
-        return {"ai_available": bool(os.environ.get("ANTHROPIC_API_KEY")),
+        return {"ai_available": credentials_available(), "ai_provider": describe_provider(),
                 "max_upload_mb": MAX_UPLOAD // (1024 * 1024)}
 
     @app.post("/api/jobs", status_code=201)

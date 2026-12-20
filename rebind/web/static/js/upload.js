@@ -50,7 +50,9 @@ export async function initUpload(onUploaded) {
     $('#max-mb').textContent = cfg.max_upload_mb;
     if (!cfg.ai_available) {
       $('#opt-ai').checked = false;
-      $('#ai-hint').textContent = 'ANTHROPIC_API_KEY is not set, so chapters are found with heuristics';
+      $('#ai-hint').textContent = 'no API key set, so chapters are found with heuristics';
+    } else {
+      $('#ai-hint').textContent = cfg.ai_provider;
     }
   } catch {
     /* the defaults are fine */
