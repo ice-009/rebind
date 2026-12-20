@@ -18,7 +18,9 @@ def _candidates() -> list[Path]:
 
 
 def load_env() -> list[str]:
-    """Load every .env file found; returns the paths that were read."""
+    """Load every .env file found; returns the paths that were read. REBIND_NO_DOTENV disables it."""
+    if os.environ.get("REBIND_NO_DOTENV"):
+        return []
     loaded = []
     for path in _candidates():
         if not path.is_file():

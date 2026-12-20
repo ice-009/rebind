@@ -3,7 +3,8 @@
 Two providers are supported:
 
 * Gemini (Google)   - GEMINI_API_KEY or GOOGLE_API_KEY. A free key from https://aistudio.google.com
-                      works; model from REBIND_GEMINI_MODEL (default: the `gemini-flash-latest` alias).
+                      works. REBIND_GEMINI_MODEL pins a model; otherwise the newest available Flash
+                      models are tried in turn (free-tier models are often overloaded or retired).
 * Claude (Anthropic) - ANTHROPIC_API_KEY or ANTHROPIC_AUTH_TOKEN; model from REBIND_MODEL.
 
 REBIND_AI_PROVIDER=gemini|anthropic|none picks one explicitly. Otherwise the first provider with a
@@ -15,6 +16,7 @@ from __future__ import annotations
 import json
 import logging
 import os
+import re
 import time
 from typing import Any, TypeVar
 
@@ -23,7 +25,10 @@ from pydantic import BaseModel, ValidationError
 log = logging.getLogger(__name__)
 
 DEFAULT_MODEL = "claude-opus-5-5"
-DEFAULT_GEMINI_MODEL = "gemini-flash-latest"
+# Used only when the model list can't be fetched.
+FALLBACK_GEMINI_MODELS = ("gemini-3.6-flash", "gemini-3.5-flash-lite")
+MAX_GEMINI_MODELS = 3
+GEMINI_TIMEOUT_MS = 180_000
 T = TypeVar("T", bound=BaseModel)
 
 
@@ -44,7 +49,8 @@ def model_name() -> str:
 
 
 def gemini_model_name() -> str:
-    return os.environ.get("REBIND_GEMINI_MODEL") or DEFAULT_GEMINI_MODEL
+    """The pinned Gemini model, or 'auto'."""
+    return os.environ.get("REBIND_GEMINI_MODEL") or "auto"
 
 
 def _has_gemini_key() -> bool:
@@ -81,7 +87,8 @@ def describe_provider() -> str:
     """Human-readable label for the UI/CLI, e.g. 'Gemini (gemini-flash-latest)'."""
     name = provider_name()
     if name == "gemini":
-        return f"Gemini ({gemini_model_name()})"
+        pinned = os.environ.get("REBIND_GEMINI_MODEL")
+        return f"Gemini ({pinned})" if pinned else "Gemini (newest Flash)"
     if name == "anthropic":
         return f"Claude ({model_name()})"
     return "off"
@@ -158,8 +165,19 @@ class AnthropicProvider:
 
 # --------------------------------------------------------------------------- Gemini
 
-# Free-tier keys hit per-minute limits easily; wait and retry a couple of times before giving up.
-GEMINI_RETRY_DELAYS = (8.0, 25.0)
+# Free-tier keys hit per-minute limits easily: wait once before moving on to another model.
+GEMINI_RETRY_DELAYS = (8.0,)
+_FLASH = re.compile(r"^(?:models/)?gemini-(\d+(?:\.\d+)?)-flash(-lite)?$")
+
+
+def rank_gemini_models(names: list[str]) -> list[str]:
+    """Stable Flash models, newest first; full Flash before Flash-Lite."""
+    found = []
+    for name in names:
+        m = _FLASH.match(name)
+        if m:
+            found.append((bool(m.group(2)), -float(m.group(1)), name.removeprefix("models/")))
+    return [n for *_, n in sorted(found)]
 
 
 class GeminiProvider:
@@ -168,15 +186,35 @@ class GeminiProvider:
     def __init__(self, sdk_client: Any | None = None, *, sleep=time.sleep):
         if sdk_client is None:
             from google import genai
+            from google.genai import types
 
             key = os.environ.get("GEMINI_API_KEY") or os.environ.get("GOOGLE_API_KEY")
-            sdk_client = genai.Client(api_key=key)
+            sdk_client = genai.Client(api_key=key,
+                                      http_options=types.HttpOptions(timeout=GEMINI_TIMEOUT_MS))
         self.sdk = sdk_client
         self._sleep = sleep
+        self._models: list[str] | None = None
+
+    def models(self) -> list[str]:
+        """Models to try, in order. The one that last worked is moved to the front."""
+        if self._models is None:
+            pinned = os.environ.get("REBIND_GEMINI_MODEL")
+            if pinned:
+                self._models = [pinned]
+            else:
+                try:
+                    ranked = rank_gemini_models([m.name for m in self.sdk.models.list()])
+                except Exception as e:  # listing is best effort
+                    log.info("Could not list Gemini models (%s); using defaults", _short(e))
+                    ranked = []
+                full = [m for m in ranked if not m.endswith("-lite")][:MAX_GEMINI_MODELS - 1]
+                lite = [m for m in ranked if m.endswith("-lite")][:1]
+                self._models = (full + lite) or list(FALLBACK_GEMINI_MODELS)
+        return self._models
 
     def parse(self, *, system: str, user: str, output_format: type[T], max_tokens: int,
               effort: str) -> T:
-        from google.genai import errors, types
+        from google.genai import types
 
         config = types.GenerateContentConfig(
             system_instruction=system,
@@ -184,34 +222,48 @@ class GeminiProvider:
             response_json_schema=output_format.model_json_schema(),
             max_output_tokens=max(max_tokens, 32000),  # Gemini counts thinking tokens here too
         )
-        attempts = len(GEMINI_RETRY_DELAYS) + 1
-        for attempt in range(attempts):
+        problems = []
+        for model in list(self.models()):
             try:
-                resp = self.sdk.models.generate_content(
-                    model=gemini_model_name(), contents=user, config=config)
-                break
+                resp = self._generate(model, user, config)
+            except _TryNextModel as e:
+                problems.append(f"{model}: {e}")
+                continue
+            if self._models and self._models[0] != model:  # stick with what works
+                self._models.remove(model)
+                self._models.insert(0, model)
+            return _gemini_output(resp, output_format)
+        raise AIError("no Gemini model could answer (" + "; ".join(problems) + ")")
+
+    def _generate(self, model: str, user: str, config: Any) -> Any:
+        """One model, with a short wait on rate limits. Raises _TryNextModel or AIError."""
+        from google.genai import errors
+
+        for attempt in range(len(GEMINI_RETRY_DELAYS) + 1):
+            try:
+                return self.sdk.models.generate_content(model=model, contents=user, config=config)
             except errors.ClientError as e:
-                if e.code == 429 and attempt < attempts - 1:
-                    log.info("Gemini rate limit; retrying in %ss", GEMINI_RETRY_DELAYS[attempt])
+                if e.code == 429 and attempt < len(GEMINI_RETRY_DELAYS):
+                    log.info("Gemini %s rate limited; retrying in %ss", model,
+                             GEMINI_RETRY_DELAYS[attempt])
                     self._sleep(GEMINI_RETRY_DELAYS[attempt])
                     continue
                 if e.code == 429:
-                    raise AIError("Gemini rate limit / free-tier quota reached") from e
+                    raise _TryNextModel("rate limit / free-tier quota reached") from e
                 if e.code == 404:
-                    raise AIError(f"Gemini model '{gemini_model_name()}' not found; "
-                                  "set REBIND_GEMINI_MODEL") from e
+                    raise _TryNextModel("not available for this key") from e
                 raise AIError(f"Gemini API error {e.code}: {_short(e)}") from e
             except errors.ServerError as e:
-                if attempt < attempts - 1:
-                    self._sleep(GEMINI_RETRY_DELAYS[attempt])
-                    continue
-                raise AIError(f"Gemini server error {e.code}") from e
+                raise _TryNextModel(f"server busy ({e.code})") from e
             except errors.APIError as e:
                 raise AIError(f"Gemini error: {_short(e)}") from e
-            except Exception as e:  # network errors surface as httpx exceptions
-                raise AIError(f"could not reach the Gemini API: {_short(e)}") from e
+            except Exception as e:  # timeouts / network errors surface as httpx exceptions
+                raise _TryNextModel(f"no response ({type(e).__name__})") from e
+        raise AssertionError("unreachable")  # pragma: no cover
 
-        return _gemini_output(resp, output_format)
+
+class _TryNextModel(Exception):
+    """This model can't answer right now; another one might."""
 
 
 def _gemini_output(resp: Any, output_format: type[T]) -> T:

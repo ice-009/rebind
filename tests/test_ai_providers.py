@@ -13,7 +13,8 @@ from rebind.ai import client as ai
 from rebind.env import load_env
 
 KEYS = ("GEMINI_API_KEY", "GOOGLE_API_KEY", "ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN",
-        "REBIND_AI_PROVIDER", "REBIND_NO_AI", "REBIND_GEMINI_MODEL", "REBIND_ENV_FILE")
+        "REBIND_AI_PROVIDER", "REBIND_NO_AI", "REBIND_GEMINI_MODEL", "REBIND_ENV_FILE",
+        "REBIND_NO_DOTENV")
 
 
 @pytest.fixture(autouse=True)
@@ -41,7 +42,6 @@ def test_gemini_preferred_when_both_keys(monkeypatch):
     monkeypatch.setenv("ANTHROPIC_API_KEY", "a")
     assert ai.provider_name() == "gemini"
     assert isinstance(ai.get_client(), ai.GeminiProvider)
-    assert ai.describe_provider() == "Gemini (gemini-flash-latest)"
 
 
 def test_explicit_provider_and_none(monkeypatch):
@@ -66,6 +66,10 @@ def test_google_api_key_alias(monkeypatch):
 
 # --------------------------------------------------------------------------- Gemini adapter
 
+LISTED = ["models/gemini-3.5-flash", "models/gemini-3.8-flash", "models/gemini-3.8-flash-lite",
+          "models/gemini-3.6-flash", "models/gemini-3.8-flash-image", "models/gemini-3.5-flash-lite",
+          "models/text-embedding-004", "models/gemini-omni-flash-preview"]
+
 
 def _resp(payload, finish="STOP"):
     text = payload if isinstance(payload, str) else json.dumps(payload)
@@ -73,9 +77,15 @@ def _resp(payload, finish="STOP"):
 
 
 class FakeModels:
-    def __init__(self, outcomes):
+    def __init__(self, outcomes, listed=LISTED):
         self.outcomes = list(outcomes)
+        self.listed = listed
         self.calls = []
+
+    def list(self):
+        if isinstance(self.listed, Exception):
+            raise self.listed
+        return [SimpleNamespace(name=n) for n in self.listed]
 
     def generate_content(self, *, model, contents, config):
         self.calls.append((model, contents, config))
@@ -85,8 +95,8 @@ class FakeModels:
         return out
 
 
-def _provider(*outcomes):
-    fake = SimpleNamespace(models=FakeModels(outcomes))
+def _provider(*outcomes, listed=LISTED):
+    fake = SimpleNamespace(models=FakeModels(outcomes, listed))
     sleeps = []
     return ai.GeminiProvider(fake, sleep=sleeps.append), fake.models, sleeps
 
@@ -95,68 +105,101 @@ def _call(provider):
     return ai.parse_call(provider, system="sys", user="outline", output_format=Out)
 
 
-def test_gemini_success_sends_schema_and_system():
-    p, models, _ = _provider(_resp({"title": "Love", "chapters": 22}))
-    out = _call(p)
-    assert out == Out(title="Love", chapters=22)
-    model, contents, config = models.calls[0]
-    assert model == "gemini-flash-latest" and contents == "outline"
-    assert config.system_instruction == "sys"
-    assert config.response_mime_type == "application/json"
-    assert config.response_json_schema["properties"].keys() == {"title", "chapters"}
-
-
-def test_gemini_model_override(monkeypatch):
-    monkeypatch.setenv("REBIND_GEMINI_MODEL", "gemini-x")
-    p, models, _ = _provider(_resp({"title": "a", "chapters": 1}))
-    _call(p)
-    assert models.calls[0][0] == "gemini-x"
-
-
 def _err(code):
     cls = errors.ClientError if code < 500 else errors.ServerError
     return cls(code, {"error": {"code": code, "message": "x", "status": "X"}})
 
 
-def test_gemini_retries_rate_limit_then_succeeds():
-    p, models, sleeps = _provider(_err(429), _resp({"title": "a", "chapters": 1}))
-    assert _call(p).title == "a"
+OK = {"title": "Love", "chapters": 22}
+
+
+def test_rank_models_newest_flash_first_then_lite():
+    assert ai.rank_gemini_models([m for m in LISTED]) == [
+        "gemini-3.8-flash", "gemini-3.6-flash", "gemini-3.5-flash",
+        "gemini-3.8-flash-lite", "gemini-3.5-flash-lite"]
+
+
+def test_default_candidates_two_newest_plus_one_lite():
+    p, _, _ = _provider()
+    assert p.models() == ["gemini-3.8-flash", "gemini-3.6-flash", "gemini-3.8-flash-lite"]
+
+
+def test_listing_failure_uses_fallbacks():
+    p, _, _ = _provider(listed=RuntimeError("offline"))
+    assert p.models() == list(ai.FALLBACK_GEMINI_MODELS)
+
+
+def test_describe_auto(monkeypatch):
+    monkeypatch.setenv("GEMINI_API_KEY", "g")
+    assert ai.describe_provider() == "Gemini (newest Flash)"
+
+
+def test_gemini_success_sends_schema_and_system():
+    p, models, _ = _provider(_resp(OK))
+    assert _call(p) == Out(**OK)
+    model, contents, config = models.calls[0]
+    assert model == "gemini-3.8-flash" and contents == "outline"
+    assert config.system_instruction == "sys"
+    assert config.response_mime_type == "application/json"
+    assert config.response_json_schema["properties"].keys() == {"title", "chapters"}
+
+
+def test_pinned_model_only(monkeypatch):
+    monkeypatch.setenv("REBIND_GEMINI_MODEL", "gemini-x")
+    p, models, _ = _provider(_err(503))
+    with pytest.raises(ai.AIError, match="gemini-x"):
+        _call(p)
+    assert [c[0] for c in models.calls] == ["gemini-x"]
+
+
+def test_rate_limit_waits_once_then_succeeds_on_same_model():
+    p, models, sleeps = _provider(_err(429), _resp(OK))
+    assert _call(p).title == "Love"
     assert sleeps == [ai.GEMINI_RETRY_DELAYS[0]]
+    assert [c[0] for c in models.calls] == ["gemini-3.8-flash"] * 2
 
 
-def test_gemini_rate_limit_exhausted_raises_aierror():
-    p, _, sleeps = _provider(_err(429), _err(429), _err(429))
-    with pytest.raises(ai.AIError, match="quota"):
+def test_busy_or_retired_models_fall_through_and_stick():
+    p, models, _ = _provider(_err(503), _err(404), _resp(OK), _resp(OK))
+    assert _call(p).title == "Love"
+    assert [c[0] for c in models.calls] == ["gemini-3.8-flash", "gemini-3.6-flash",
+                                            "gemini-3.8-flash-lite"]
+    _call(p)  # the model that worked is tried first next time
+    assert models.calls[-1][0] == "gemini-3.8-flash-lite"
+
+
+def test_all_models_fail_raises_aierror():
+    p, _, _ = _provider(_err(429), _err(429), _err(503), _err(404))
+    with pytest.raises(ai.AIError, match="no Gemini model"):
         _call(p)
-    assert len(sleeps) == 2
 
 
-def test_gemini_model_not_found_message():
-    p, _, _ = _provider(_err(404))
-    with pytest.raises(ai.AIError, match="REBIND_GEMINI_MODEL"):
-        _call(p)
+def test_network_error_tries_next_model():
+    p, models, _ = _provider(TimeoutError("slow"), _resp(OK))
+    assert _call(p).title == "Love"
+    assert len(models.calls) == 2
 
 
-def test_gemini_bad_request_not_retried():
+def test_bad_request_not_retried():
     p, models, sleeps = _provider(_err(400))
     with pytest.raises(ai.AIError, match="400"):
         _call(p)
     assert sleeps == [] and len(models.calls) == 1
 
 
-def test_gemini_max_tokens_is_output_too_long():
+def test_max_tokens_is_output_too_long():
     p, _, _ = _provider(_resp('{"title": "a', finish="MAX_TOKENS"))
     with pytest.raises(ai.AIOutputTooLong):
         _call(p)
 
 
-def test_gemini_safety_block():
+def test_safety_block():
     p, _, _ = _provider(_resp("", finish="SAFETY"))
     with pytest.raises(ai.AIError, match="declined"):
         _call(p)
 
 
-def test_gemini_schema_mismatch():
+def test_schema_mismatch():
     p, _, _ = _provider(_resp({"title": "a"}))
     with pytest.raises(ai.AIError, match="schema"):
         _call(p)
