@@ -56,6 +56,8 @@ def score_candidate(q: LookupQuery, meta: BookMetadata) -> float:
     t = title_similarity(q.title or "", meta.title, meta.subtitle)
     a = author_similarity(q.authors, meta.authors)
     score = t * 0.85 if a is None else 0.6 * t + 0.4 * a
+    if a is None and len(_tokens(meta.title)) <= 1:
+        score = min(score, 0.6)  # "Changes" with no author to check could be any book
     if t < 0.5:
         score = min(score, t)
     return round(score, 3)

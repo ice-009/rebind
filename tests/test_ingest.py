@@ -211,3 +211,15 @@ def test_runs_to_html_is_safe():
             C.Run("1", sup=True), C.Run(" link", href="https://e.com/?a=1&b=2")]
     assert C.runs_to_html(runs) == ('a &lt; b <em>&amp; c</em> <strong>x</strong><sup>1</sup> '
                                     '<a href="https://e.com/?a=1&amp;b=2">link</a>')
+
+
+def test_source_name_overrides_file_name(tmp_path):
+    """Uploads are stored as input.pdf/epub; the original name must still reach the RawBook."""
+    import shutil
+
+    for src, ext in ((PDF, ".pdf"), (EPUB, ".epub")):
+        copy = tmp_path / f"input{ext}"
+        shutil.copy(src, copy)
+        book = load(str(copy), str(tmp_path / f"wd{ext}"), source_name=f"My Book{ext}")
+        assert book.source_name == f"My Book{ext}"
+        assert load(str(copy), str(tmp_path / f"wd2{ext}")).source_name == f"input{ext}"

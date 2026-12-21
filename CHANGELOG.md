@@ -1,5 +1,23 @@
 # Changelog
 
+## Unreleased
+
+- **Fixed:** with AI off (`--no-ai` / the web toggle) the metadata step no longer asks the AI to
+  pick a match or write a blurb (it used to send text to the provider and wait on its rate limit).
+- **Fixed:** a printed contents page followed by "About the author" / "Also by" pages swallowed
+  them, and the dropped contents section could take over the first chapter, which then vanished.
+- **Fixed:** TOC entries with converter-added footnote anchors at the end, "1 Title" numbering,
+  illustrated-Gutenberg captions ("… CHAPTER II."), "Title Page" / "Also by" / "Follow …" kinds.
+- **Fixed:** repeated web-page junk ("Show table of contents", per-chapter copyright footers) is
+  removed, also in AI mode; the title guess no longer picks the printed contents list.
+- **Fixed:** metadata keeps the book's own authors when a catalogue record leaves out the lead
+  author; one-word titles with no known author are no longer trusted as matches; the copyright
+  line is used to guess the author.
+- **Web:** long "Other matches" titles no longer widen the page on phones; the preview only shows
+  drop caps where the book will have them; progress names the real AI provider; uploads are stored
+  as `input.pdf|epub` with the original name passed through (`analyze(..., source_name=)`).
+- **CLI:** `rebind serve` reports a busy port instead of claiming it is running.
+
 ## 0.1.0 — 2026-12-21
 
 First release.

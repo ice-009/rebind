@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import logging
 import os
+import re
 from typing import Any
 
 import httpx
@@ -21,14 +22,15 @@ from rebind.metadata.sources import (
 )
 
 log = logging.getLogger(__name__)
-AMBIGUOUS = 0.45  # between this and GOOD_MATCH, let Claude pick if available
+AMBIGUOUS = 0.45  # between this and GOOD_MATCH, let the AI pick if available
 
 
 def resolve(raw: RawBook, structure: BookStructure, workdir: str, *, online: bool = True,
-            client: Any | None = None, http: httpx.Client | None = None,
+            use_ai: bool = True, client: Any | None = None, http: httpx.Client | None = None,
             ) -> tuple[BookMetadata, list[MetadataCandidate]]:
     """Best metadata for the book plus all lookup candidates (best first). Never raises on
-    network/AI trouble. `online=False` makes no network calls at all (incl. Claude)."""
+    network/AI trouble. `online=False` makes no network calls at all (incl. the AI);
+    `use_ai=False` keeps the online lookup but never asks the AI (no candidate pick, no blurb)."""
     q = build_query(raw, structure)
     meta = base_metadata(raw, structure, q)
     hits: list[Hit] = []
@@ -38,7 +40,9 @@ def resolve(raw: RawBook, structure: BookStructure, workdir: str, *, online: boo
     try:
         if online:
             hits = lookup(http, q)
-            if client is None:
+            if not use_ai:
+                client = None
+            elif client is None:
                 client = get_client()
             best = choose_best(hits, q, raw, client, meta)
             if best is not None:
@@ -105,7 +109,7 @@ def choose_best(hits: list[Hit], q: LookupQuery, raw: RawBook, client: Any | Non
         return top
     if client is None or top.cand.score < AMBIGUOUS:
         return None
-    try:  # ambiguous: ask Claude which candidate (if any) is this book
+    try:  # ambiguous: ask the AI which candidate (if any) is this book
         pick = parse_call(client, system=PICK_SYSTEM, user=_pick_prompt(hits[:8], raw, meta),
                           output_format=AIPick, max_tokens=2000, effort="low")
     except AIError as e:
@@ -161,6 +165,10 @@ def merge(base: BookMetadata, best: Hit, hits: list[Hit], http: httpx.Client | N
     meta.title = clean_display_title(b.title) or b.title  # fixes all-lowercase records
     meta.subtitle = b.subtitle or (base.subtitle if title_similarity(base.title, b.title) > 0.9 else None)
     meta.authors = b.authors or base.authors
+    if base.authors and b.authors and not _name_words(base.authors[:1]) & _name_words(b.authors):
+        # Catalogue records (even exact-ISBN ones) sometimes credit the wrong lead author; the
+        # file itself names its authors, so keep them when the record leaves out the first one.
+        meta.authors = base.authors
     meta.source = b.source
     meta.confidence = best.cand.score
     ol = [h for h in same if h.cand.metadata.source == "openlibrary"]
@@ -190,9 +198,17 @@ def merge(base: BookMetadata, best: Hit, hits: list[Hit], http: httpx.Client | N
 def _same_work(a: BookMetadata, b: BookMetadata) -> bool:
     if b.confidence < GOOD_MATCH - 0.1:
         return False
-    surnames = lambda m: {fold(x).split()[-1] for x in m.authors if fold(x)}  # noqa: E731
     return title_similarity(a.title, b.title) >= 0.8 and (
-        not a.authors or not b.authors or bool(surnames(a) & surnames(b)))
+        not a.authors or not b.authors or bool(_surnames(a.authors) & _surnames(b.authors)))
+
+
+def _surnames(authors: list[str]) -> set[str]:
+    return {fold(x).split()[-1] for x in authors if fold(x)}
+
+
+def _name_words(authors: list[str]) -> set[str]:
+    """Every name word longer than an initial: 'Carnegie, Dale' and 'Dale Carnegie' overlap."""
+    return {w for x in authors for w in re.split(r"[^\w]+", fold(x)) if len(w) > 2}
 
 
 def _first(values):

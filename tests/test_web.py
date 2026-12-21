@@ -5,6 +5,7 @@ from __future__ import annotations
 import io
 import json
 import os
+import re
 import time
 import zipfile
 
@@ -72,8 +73,8 @@ def fake_analysis(workdir: str) -> Analysis:
 def fake_pipeline(monkeypatch):
     calls = {}
 
-    def analyze(path, workdir, *, use_ai=True, online=True, progress=None):
-        calls["analyze"] = dict(path=path, use_ai=use_ai, online=online)
+    def analyze(path, workdir, *, use_ai=True, online=True, progress=None, source_name=None):
+        calls["analyze"] = dict(path=path, use_ai=use_ai, online=online, source_name=source_name)
         assert os.path.isfile(path)
         for stage in ("ingest", "structure", "metadata"):
             progress(stage, 0.0, f"{stage} start")
@@ -135,6 +136,9 @@ def test_index_and_static(client):
     for path in ("/static/app.js", "/static/style.css", "/static/js/review.js"):
         assert client.get(path).status_code == 200, path
     assert "ai_available" in client.get("/api/config").json()
+    # regression: long candidate titles widened the panel (horizontal scroll on phones)
+    css = client.get("/static/style.css").text
+    assert re.search(r"\.chips \{[^}]*grid-template-columns: minmax\(0, 1fr\)", css)
 
 
 def test_rejects_bad_uploads(client):
@@ -151,6 +155,9 @@ def test_full_flow(client):
     snap = wait_status(client, job_id, {"review"})
     assert client.calls["analyze"]["use_ai"] is False
     assert client.calls["analyze"]["online"] is True
+    # the upload is stored under a fixed name; the original name travels as source_name
+    assert client.calls["analyze"]["source_name"] == "hp1.pdf"
+    assert os.path.basename(client.calls["analyze"]["path"]) == "input.pdf"
     assert snap["progress"]["fraction"] == 1.0
 
     # SSE stream ends once the job is at review
@@ -333,3 +340,24 @@ def test_create_app_default_root(monkeypatch, tmp_path):
 
     create_app()
     assert (tmp_path / ".cache" / "rebind" / "jobs").is_dir()
+
+
+def test_preview_drop_cap_only_on_prose_like_the_builder():
+    from rebind.models import Block, RawBook, Section
+    from rebind.web.preview import render_section
+
+    long = "It was a long and quiet evening " * 8
+    raw = RawBook(source_format="epub", source_name="x.epub", blocks=[
+        Block(id=0, text="THIS BOOK"), Block(id=1, text=long),
+        Block(id=2, text=long), Block(id=3, text="Short opening line."),
+    ])
+    url = lambda key: key  # noqa: E731
+
+    def first_p(kind, start, end):
+        page = render_section(raw, Section(kind=kind, title="T", start_block=start,
+                                           end_block=end), set(), image_url=url)
+        return page.split("</header>", 1)[1].split(">", 1)[0]
+
+    assert first_p("titlepage", 0, 1) == '<p class="first"'
+    assert first_p("chapter", 2, 2) == '<p class="first cap"'
+    assert first_p("chapter", 3, 3) == '<p class="first"'  # too short for a drop cap

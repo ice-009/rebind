@@ -42,7 +42,7 @@ _XML_ENTITIES = {"amp", "lt", "gt", "quot", "apos"}
 _XLINK_HREF = "{http://www.w3.org/1999/xlink}href"
 
 
-def load_epub(path: str, workdir: str) -> RawBook:
+def load_epub(path: str, workdir: str, source_name: str | None = None) -> RawBook:
     book = _read_book(path)
     images_dir = os.path.join(workdir, "images")
     os.makedirs(images_dir, exist_ok=True)
@@ -69,7 +69,7 @@ def load_epub(path: str, workdir: str) -> RawBook:
     dc = lambda name: [v for v, _ in book.get_metadata("DC", name) if v]  # noqa: E731
     isbn = next((i for i in map(C.normalize_isbn, dc("identifier")) if i), None)
     language = (dc("language") or [None])[0]
-    name = os.path.basename(path)
+    name = source_name or os.path.basename(path)
     return RawBook(
         source_format="epub",
         source_name=name,

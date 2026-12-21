@@ -131,3 +131,17 @@ def test_help_and_module_entry():
     r = subprocess.run([sys.executable, "-m", "rebind", "--help"], capture_output=True, text=True,
                        cwd=root)
     assert r.returncode == 0 and "convert" in r.stdout and "serve" in r.stdout
+
+
+def test_serve_reports_busy_port(monkeypatch, tmp_path, capsys):
+    import socket
+    import uvicorn
+
+    monkeypatch.setattr(uvicorn, "run", lambda *a, **k: pytest.fail("should not start"))
+    with socket.socket() as busy:
+        busy.bind(("127.0.0.1", 0))
+        busy.listen()
+        port = busy.getsockname()[1]
+        rc = cli.main(["serve", "--port", str(port), "--workroot", str(tmp_path)])
+    out = capsys.readouterr()
+    assert rc == 1 and "cannot listen" in out.err and "is running" not in out.out

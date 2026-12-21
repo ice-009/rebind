@@ -15,6 +15,8 @@ from rebind.models import BookStructure, RawBook, Section, SectionKind, Subheadi
 from rebind.ai.text import clean_display_title
 
 VALID_KINDS = set(get_args(SectionKind)) - {"cover"}
+# Kinds whose text the builder does not emit (it writes its own title page and contents).
+REBUILT_KINDS = {"toc", "titlepage", "halftitle"}
 MAX_SECTIONS = 500
 
 DEFAULT_TITLES = {
@@ -65,7 +67,7 @@ def repair_structure(raw: RawBook, st: BookStructure,
 
 def _normalise_starts(sections: list[Section], n: int, drop: set[int]) -> list[Section]:
     """Clamp starts, move starts off dropped blocks, sort, dedupe identical starts."""
-    out: list[Section] = []
+    out: list[tuple[Section, bool]] = []  # (section, start had to move off dropped blocks)
     for s in sections:
         s = s.model_copy(deep=True)
         start = min(max(s.start_block, 0), n - 1)
@@ -73,19 +75,30 @@ def _normalise_starts(sections: list[Section], n: int, drop: set[int]) -> list[S
             start += 1
         if start >= n:
             continue
+        moved = start != min(max(s.start_block, 0), n - 1)
+        if moved and s.kind == "toc":
+            continue  # the printed contents was dropped; don't let its label claim real text
         s.start_block = start
-        out.append(s)
-    out.sort(key=lambda s: s.start_block)
-    deduped: list[Section] = []
-    for s in out:
-        if deduped and deduped[-1].start_block == s.start_block:
-            prev = deduped[-1]
-            # "Part One" immediately followed by its first chapter: keep the part only if it has
-            # its own heading lines; otherwise keep the more specific (later-listed) section.
-            prev.heading_blocks = sorted(set(prev.heading_blocks) | set(s.heading_blocks))
+        out.append((s, moved))
+    out.sort(key=lambda sm: sm[0].start_block)
+    deduped: list[tuple[Section, bool]] = []
+    for s, moved in out:
+        if deduped and deduped[-1][0].start_block == s.start_block:
+            prev, prev_moved = deduped[-1]
+            heads = sorted(set(prev.heading_blocks) | set(s.heading_blocks))
+            # Two sections on one block ("Part One" and its first chapter, or a "Title Page"
+            # entry and the dedication it really points at): normally keep the first. Yield to
+            # the later one when the first was only pushed here by dropped blocks, or when the
+            # first is a kind whose text the builder would not emit (the text would vanish).
+            if (prev_moved and not moved) or (prev.kind in REBUILT_KINDS
+                                              and s.kind not in REBUILT_KINDS):
+                s.heading_blocks = heads
+                deduped[-1] = (s, moved)
+            else:
+                prev.heading_blocks = heads
             continue
-        deduped.append(s)
-    return deduped
+        deduped.append((s, moved))
+    return [s for s, _ in deduped]
 
 
 def _add_front_section(raw: RawBook, sections: list[Section], kept: list[int], drop: set[int],

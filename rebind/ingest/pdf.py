@@ -99,7 +99,7 @@ class Ctx:
 # --------------------------------------------------------------------------- entry point
 
 
-def load_pdf(path: str, workdir: str) -> RawBook:
+def load_pdf(path: str, workdir: str, source_name: str | None = None) -> RawBook:
     try:
         doc = pymupdf.open(path)
     except Exception as e:  # noqa: BLE001 - mupdf raises its own error types
@@ -107,12 +107,13 @@ def load_pdf(path: str, workdir: str) -> RawBook:
     try:
         if doc.needs_pass and not doc.authenticate(""):
             raise ValueError("This PDF is password-protected.")
-        return _load(doc, path, workdir)
+        return _load(doc, path, workdir, source_name)
     finally:
         doc.close()
 
 
-def _load(doc: pymupdf.Document, path: str, workdir: str) -> RawBook:
+def _load(doc: pymupdf.Document, path: str, workdir: str,
+          source_name: str | None = None) -> RawBook:
     pages = [_read_page(doc[i], i + 1) for i in range(doc.page_count)]
     total_chars = sum(len(ln.text) for p in pages for ln in p.lines)
     if total_chars < 20 * max(doc.page_count, 1):
@@ -142,7 +143,7 @@ def _load(doc: pymupdf.Document, path: str, workdir: str) -> RawBook:
 
     blocks, _ = C.finalize(paras, C.body_size(paras) or body)
     meta = doc.metadata or {}
-    name = os.path.basename(path)
+    name = source_name or os.path.basename(path)
     return RawBook(
         source_format="pdf",
         source_name=name,

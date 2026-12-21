@@ -9,6 +9,7 @@ from __future__ import annotations
 import html
 from urllib.parse import quote
 
+from rebind.build.xhtml import PROSE
 from rebind.models import RawBook, Section
 
 MAX_BLOCKS = 400
@@ -61,7 +62,7 @@ _BASE = """
   .more { margin-top: 3em; text-align: center; font-style: italic; opacity: .6; }
   .empty { margin-top: 3em; text-align: center; opacity: .6; }
   .justify p { text-align: justify; }
-  .dropcap .first::first-letter { float: left; font-size: 3.4em; line-height: .85;
+  .dropcap .cap::first-letter { float: left; font-size: 3.4em; line-height: .85;
                                    padding: .05em .08em 0 0; }
   .dropcap .first { text-indent: 0 !important; }
   .dropped-note { background: #b0553a22; padding: .6em 1em; border-radius: 6px;
@@ -113,6 +114,9 @@ def render_section(raw: RawBook, section: Section, drop_blocks: set[int], *, ima
             classes.append(b.align)
         elif not first_para_done:
             classes.append("first")
+            # Same rule as the builder: only prose sections opening with a real paragraph.
+            if section.kind in PROSE and len(b.text) >= 150:
+                classes.append("cap")
             first_para_done = True
         cls = f' class="{" ".join(classes)}"' if classes else ""
         body.append(f"<p{cls}>{_block_html(b)}</p>")

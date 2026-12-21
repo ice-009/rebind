@@ -1,6 +1,9 @@
 """Stage 1: read a PDF or EPUB into a RawBook (flat, cleaned blocks in reading order).
 
-    load(path, workdir) -> RawBook
+    load(path, workdir, source_name=None) -> RawBook
+
+`source_name` is the original file name to report (and to judge junk titles against) when the
+file on disk has a different name, e.g. an upload saved under a fixed name.
 
 Images are written to `workdir/images/`, an embedded cover to `workdir/embedded_cover.*`.
 Raises ValueError for unsupported, unreadable, password-protected or scanned files.
@@ -37,7 +40,7 @@ def detect_format(path: str) -> str:
     raise ValueError(f"Unsupported file type: {os.path.basename(path)} (expected a PDF or EPUB)")
 
 
-def load(path: str, workdir: str) -> RawBook:
+def load(path: str, workdir: str, source_name: str | None = None) -> RawBook:
     if not os.path.isfile(path):
         raise ValueError(f"File not found: {path}")
     os.makedirs(os.path.join(workdir, "images"), exist_ok=True)
@@ -45,7 +48,7 @@ def load(path: str, workdir: str) -> RawBook:
     if fmt == "pdf":
         from rebind.ingest.pdf import load_pdf
 
-        return load_pdf(path, workdir)
+        return load_pdf(path, workdir, source_name)
     from rebind.ingest.epub import load_epub
 
-    return load_epub(path, workdir)
+    return load_epub(path, workdir, source_name)

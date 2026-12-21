@@ -6,6 +6,7 @@ import argparse
 import json
 import os
 import shutil
+import socket
 import sys
 import tempfile
 import time
@@ -184,11 +185,28 @@ def cmd_convert(args) -> int:
     return 0
 
 
+def _port_problem(host: str, port: int) -> str | None:
+    """Why we cannot listen on host:port (e.g. already in use), or None if we can."""
+    try:
+        family = socket.AF_INET6 if ":" in host else socket.AF_INET
+        with socket.socket(family, socket.SOCK_STREAM) as s:
+            s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)  # as uvicorn does
+            s.bind((host, port))
+    except OSError as exc:
+        return exc.strerror or str(exc)
+    return None
+
+
 def cmd_serve(args) -> int:
     import uvicorn
 
     from rebind.web.app import create_app
 
+    problem = _port_problem(args.host, args.port)
+    if problem:
+        print(f"rebind: cannot listen on {args.host}:{args.port} ({problem}); "
+              f"try another --port", file=sys.stderr)
+        return 1
     app = create_app(args.workroot)
     print(f"Rebind is running at http://{args.host}:{args.port}  (Ctrl+C to stop)")
     if credentials_available():

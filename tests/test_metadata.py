@@ -280,3 +280,62 @@ def test_ai_picks_ambiguous_candidate_and_writes_blurb(tmp_path):
     assert [c["output_format"].__name__ for c in calls] == ["AIPick", "AIBlurb"]
     assert all("temperature" not in c for c in calls)
     assert "River of Silence" in json.dumps(calls[0]["messages"])
+
+
+def test_no_ai_never_asks_the_ai(tmp_path, monkeypatch):
+    """--no-ai / the web's AI toggle must keep the AI out of the metadata stage too."""
+    import sys
+
+    R = sys.modules["rebind.metadata.resolve"]  # the package re-exports the function by this name
+
+    def boom(*a, **k):
+        raise AssertionError("AI used although use_ai=False")
+
+    monkeypatch.setattr(R, "get_client", boom)
+    monkeypatch.setattr(R, "parse_call", boom)
+    rec = Recorder(google={"totalItems": 0})
+    meta, cands = resolve(junk_raw(), structure(), str(tmp_path), http=http_for(rec),
+                          use_ai=False)
+    assert meta.title == "Atomic Habits" and cands  # the online lookup still ran
+
+
+def test_pipeline_passes_use_ai_to_metadata(tmp_path, monkeypatch):
+    from rebind import ingest, metadata, pipeline
+    from rebind.ai import structure as S
+
+    seen = {}
+    monkeypatch.setattr(ingest, "load", lambda path, wd, source_name=None: junk_raw())
+    monkeypatch.setattr(S, "detect_structure", lambda raw, use_ai=True, progress=None: structure())
+    monkeypatch.setattr(metadata, "resolve",
+                        lambda raw, st, wd, online=True, use_ai=True: seen.update(use_ai=use_ai)
+                        or (BookMetadata(title="x"), []))
+    pipeline.analyze("x.pdf", str(tmp_path), use_ai=False, online=True)
+    assert seen == {"use_ai": False}
+
+
+def test_exact_isbn_record_with_wrong_lead_author_keeps_file_authors(tmp_path):
+    """A catalogue record found by the book's own ISBN once credited a different lead author."""
+    ol = {"numFound": 1, "docs": [{"key": "/works/OL2W", "title": "Atomic Habits",
+                                   "author_name": ["Someone Else", "Ann Coauthor"],
+                                   "isbn": ["9780735211292"]}]}
+    raw = junk_raw(embedded_authors=["James Clear", "Ann Coauthor"], embedded_isbn="9780735211292")
+    meta, _ = resolve(raw, structure(), str(tmp_path), use_ai=False,
+                      http=http_for(Recorder(ol=ol, google={"totalItems": 0})))
+    assert meta.source == "openlibrary" and meta.isbn == "9780735211292"
+    assert meta.authors == ["James Clear", "Ann Coauthor"]
+
+
+def test_one_word_title_without_author_is_not_a_good_match():
+    q = LookupQuery(title="Changes", authors=[], isbn=None, title_from="structure")
+    assert score_candidate(q, BookMetadata(title="Changes", authors=["Jim Butcher"])) < GOOD_MATCH
+    q2 = LookupQuery(title="Atomic Habits", authors=[], isbn=None, title_from="structure")
+    assert score_candidate(q2, BookMetadata(title="Atomic Habits")) >= GOOD_MATCH
+
+
+def test_inverted_file_author_still_matches_record(tmp_path):
+    ol = {"numFound": 1, "docs": [{"key": "/works/OL3W", "title": "Atomic Habits",
+                                   "author_name": ["James Clear"], "isbn": ["9780735211292"]}]}
+    raw = junk_raw(embedded_authors=["Clear, James"], embedded_isbn="9780735211292")
+    meta, _ = resolve(raw, structure(), str(tmp_path), use_ai=False,
+                      http=http_for(Recorder(ol=ol, google={"totalItems": 0})))
+    assert meta.authors == ["James Clear"]

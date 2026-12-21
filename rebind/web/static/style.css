@@ -303,9 +303,10 @@ input:focus, textarea:focus, select:focus { border-color: var(--focus); backgrou
 .save-state.failed { color: var(--danger); }
 
 /* candidates */
-.chips { display: grid; gap: .5rem; margin-top: .8rem; }
+/* minmax(0, 1fr): long nowrap titles must ellipsize instead of widening the panel */
+.chips { display: grid; grid-template-columns: minmax(0, 1fr); gap: .5rem; margin-top: .8rem; }
 .chip {
-  display: flex; gap: .7rem; align-items: center; text-align: left; width: 100%;
+  display: flex; gap: .7rem; align-items: center; text-align: left; width: 100%; min-width: 0;
   padding: .45rem .6rem .45rem .45rem; border-radius: 10px; border: 1px solid var(--rule);
   background: var(--paper); color: var(--ink); font: inherit; cursor: pointer; transition: border-color .15s, background .15s;
 }

@@ -12,7 +12,7 @@ import re
 from collections import Counter, defaultdict
 from dataclasses import dataclass, field
 
-from rebind.models import Block, BookStructure, Section, Subheading, RawBook
+from rebind.models import Block, BookStructure, Section, Subheading, RawBook, TocEntry
 from rebind.ai.text import (
     LABEL_RE, clean_display_title, fold, is_shouting, looks_like_junk_author,
     looks_like_junk_title, name_case, normalize_space, number_word_value, smart_title_case,
@@ -36,6 +36,10 @@ JUNK_RE = re.compile(
     r"downloaded from|free ebooks?|for more ebooks|epub created by",
     re.I,
 )
+# Lines that are junk only when they keep coming back (web pages printed to PDF repeat their
+# copyright footer and table-of-contents widget in every chapter).
+REPEATED_JUNK_RE = re.compile(
+    r"^(copyright\b|©)|^(skip|show|hide) (the )?(table of )?contents$|^back to top$", re.I)
 PAGE_NUM_RE = re.compile(r"^[\-–—\s]*(page\s*)?(\d{1,4}|[ivxlc]{1,7})[\-–—\s]*$", re.I)
 NUMERAL_RE = re.compile(r"^(\d{1,3}|[IVXLC]{1,7}|[A-Za-z]+(?:-[A-Za-z]+)?)\.?$")
 CONTENTS_RE = re.compile(r"^(table of )?contents$|^contents$", re.I)
@@ -45,7 +49,12 @@ COPYRIGHT_RE = re.compile(
 DEDICATION_RE = re.compile(r"^(for|to|in (loving )?memory|dedicated)\b", re.I)
 
 KIND_RULES: list[tuple[re.Pattern, str]] = [
-    (re.compile(r"^(table of )?contents$", re.I), "toc"),
+    (re.compile(r"^(table of )?contents\.?$", re.I), "toc"),
+    (re.compile(r"^title(\s*page)?$", re.I), "titlepage"),
+    (re.compile(r"^half[\s-]*title(\s*page)?$", re.I), "halftitle"),
+    # publisher pages that are neither front-matter pages we rebuild nor chapters
+    (re.compile(r"^(cover\b|front matter\b|also by\b|(other )?books by\b|by the same author|"
+                r"praise for\b|follow (penguin|us)\b|newsletter|sign up\b)", re.I), "other"),
     (re.compile(r"^copyright\b", re.I), "copyright"),
     (re.compile(r"^dedication\b", re.I), "dedication"),
     (re.compile(r"^epigraph\b", re.I), "epigraph"),
@@ -111,7 +120,7 @@ def detect_heuristic(raw: RawBook) -> BookStructure:
     if source_toc_trustworthy(raw):
         sections = sections_from_source_toc(raw, drop)
         method = "source_toc"
-        notes.append(f"Used the file's own table of contents ({len(raw.source_toc)} entries).")
+        notes.append(f"Used the file's own table of contents ({len(sections)} entries).")
         subs = []
     else:
         if raw.source_toc:
@@ -204,6 +213,13 @@ def find_junk(raw: RawBook) -> set[int]:
             junk.add(b.id)
         elif b.kind == "text" and not b.text.strip():
             junk.add(b.id)
+    repeats: dict[str, list[int]] = defaultdict(list)
+    for b in raw.blocks:
+        if b.kind == "text" and len(b.text) <= 80 and REPEATED_JUNK_RE.match(b.text.strip()):
+            repeats[fold(b.text)].append(b.id)
+    for ids in repeats.values():
+        if len(ids) >= 3:
+            junk.update(ids[1:])  # the first one may well be the real copyright page
     if raw.source_format == "pdf":
         junk |= _running_headers(raw)
     return junk
@@ -232,6 +248,9 @@ def _running_headers(raw: RawBook) -> set[int]:
     return out
 
 
+_TOC_LABEL_WORDS = {"chapter", "part", "book", "section", "volume", "page", "chapter page"}
+
+
 def find_printed_toc(raw: RawBook, junk: set[int]) -> tuple[int, int] | None:
     """Locate the book's own printed contents page near the start (block range, inclusive)."""
     n = len(raw.blocks)
@@ -252,11 +271,18 @@ def find_printed_toc(raw: RawBook, junk: set[int]) -> tuple[int, int] | None:
 
     for i in range(limit):
         b = raw.blocks[i]
-        if b.kind == "text" and CONTENTS_RE.match(normalize_space(b.text).strip(" :")):
+        if b.kind == "text" and CONTENTS_RE.match(normalize_space(b.text).strip(" :.")):
             end, misses, hits = i, 0, 0
+            listed: set[str] = set()
             for j in range(i + 1, min(n, i + 400)):
                 if j in junk:
                     continue
+                text = raw.blocks[j].text
+                key = fold(strip_page_number(text, aggressive=True))
+                if (key and key in listed) or len(text) > 200:
+                    break  # a heading the contents already listed, or prose: the book has begun
+                if not is_label_text(text) and key not in _TOC_LABEL_WORDS:
+                    listed.add(key)  # bare labels ("Chapter", "One") may repeat inside a TOC
                 if toc_like(raw.blocks[j]):
                     end, misses, hits = j, 0, hits + 1
                 else:
@@ -614,8 +640,19 @@ def _has_title(chunk: list[Block], title_guess: str | None) -> bool:
 _JUNK_TOC_RE = re.compile(r"\.(indd|docx?|pdf|qxd|rtf|x?html?)\b|microsoft word|^untitled|^\s*$", re.I)
 
 
+def usable_source_toc(raw: RawBook) -> list[TocEntry]:
+    """The file's own TOC minus a short out-of-order tail: converters often append footnote
+    anchors ("1", ", was published:1") after the real entries."""
+    toc = raw.source_toc
+    ids = [e.block_id for e in toc]
+    k = next((i for i in range(1, len(ids)) if ids[i] < ids[i - 1]), len(ids))
+    if k < len(toc) and len(toc) - k <= max(2, len(toc) // 4):
+        return toc[:k]
+    return toc
+
+
 def source_toc_trustworthy(raw: RawBook) -> bool:
-    toc, n = raw.source_toc, len(raw.blocks)
+    toc, n = usable_source_toc(raw), len(raw.blocks)
     if len(toc) < 3 or n == 0:
         return False
     if any(_JUNK_TOC_RE.search(e.title or "") for e in toc):
@@ -629,14 +666,24 @@ def source_toc_trustworthy(raw: RawBook) -> bool:
     return ids[0] <= n * 0.35 and ids[-1] >= n * 0.5
 
 
+_NUMBERED_TITLE_RE = re.compile(r"^(\d{1,3})\s+(\S.*)$")
+# Illustrated Gutenberg editions link an illustration's caption: "He rode a black horse. CHAPTER III."
+_CAPTIONED_LABEL_RE = re.compile(r"^.+[.!?’”]\s+((?:CHAPTER|PART|BOOK)\s+[IVXLC\d]+)\.?$")
+
+
 def sections_from_source_toc(raw: RawBook, drop: set[int]) -> list[Section]:
     sections: list[Section] = []
-    seen: set[int] = set()
-    for e in raw.source_toc:
-        if e.block_id in seen:
-            continue
-        seen.add(e.block_id)
+    toc = usable_source_toc(raw)
+    # "1 The Big Secret": a bare leading number is a chapter label when several entries do it
+    numbered = sum(bool(_NUMBERED_TITLE_RE.match(e.title.strip())) for e in toc) >= 3
+    for e in toc:
         label, title = split_label_title([clean_display_title(e.title)])
+        m = _NUMBERED_TITLE_RE.match(title) if numbered and not label else None
+        if m:
+            label, title = f"Chapter {m.group(1)}", clean_display_title(m.group(2))
+        m = _CAPTIONED_LABEL_RE.match(title) if not label else None
+        if m:
+            title = normalize_label(m.group(1))
         kind = classify_kind(label or "", title)
         heading_blocks = _matching_heading_blocks(raw, e.block_id, e.title, drop)
         sections.append(Section(kind=kind, title=title or label or "Untitled", label=label,
@@ -665,6 +712,13 @@ def _matching_heading_blocks(raw: RawBook, start: int, title: str, drop: set[int
 def guess_title(raw: RawBook, an: Analysis | None = None) -> str | None:
     if raw.embedded_title and not looks_like_junk_title(raw.embedded_title):
         return clean_display_title(raw.embedded_title)
+    from rebind.metadata.query import title_from_filename  # local import: avoid cycle
+
+    named = fold(title_from_filename(raw.source_name) or "")
+    if len(named.split()) >= 2:  # a big line that repeats the file name is the title
+        for b in raw.blocks[:60]:
+            if b.kind == "text" and _strength(b) >= 1.3 and fold(b.text) == named:
+                return clean_display_title(b.text)
     # biggest heading-ish group near the start
     best, best_s = None, 0.0
     lines: list[Block] = []
@@ -675,7 +729,8 @@ def guess_title(raw: RawBook, an: Analysis | None = None) -> str | None:
             lines = []
             continue
         if _strength(b) >= 1.3 and len(b.text) < 80:
-            if lines and _strength(lines[-1]) != _strength(b) and abs(_strength(lines[-1]) - _strength(b)) > 0.3:
+            starts_contents = bool(CONTENTS_RE.match(normalize_space(b.text).strip(" :.")))
+            if lines and (starts_contents or abs(_strength(lines[-1]) - _strength(b)) > 0.3):
                 best, best_s = _better(lines, best, best_s)
                 lines = []
             lines.append(b)
@@ -686,7 +741,6 @@ def guess_title(raw: RawBook, an: Analysis | None = None) -> str | None:
         best, best_s = _better(lines, best, best_s)
     if best:
         return best
-    from rebind.metadata.query import title_from_filename  # local import: avoid cycle
     return title_from_filename(raw.source_name) or None
 
 
@@ -695,6 +749,8 @@ def _better(lines: list[Block], best: str | None, best_s: float) -> tuple[str | 
     s = max(_strength(b) for b in lines)
     if is_label_text(text) or HEAD_KW_RE.match(text) or JUNK_RE.search(text):
         return best, best_s
+    if CONTENTS_RE.match(normalize_space(lines[0].text).strip(" :.")) or len(text) > 150:
+        return best, best_s  # the printed contents list, not the title
     return (text, s) if s > best_s else (best, best_s)
 
 
@@ -706,7 +762,20 @@ def guess_authors(raw: RawBook) -> list[str]:
         m = re.match(r"^by\s+([A-Z][\w.'\- ]{2,60})$", normalize_space(b.text), re.I)
         if m:
             return [name_case(x) for x in re.split(r"\s+(?:and|&)\s+|,\s*", m.group(1)) if x]
+    for b in raw.blocks[:60]:  # "Copyright © 2012 Jan Newmarch, jan@example.name"
+        m = _COPYRIGHT_HOLDER_RE.match(normalize_space(b.text))
+        if m and not _ORG_RE.search(m.group(1)):
+            names = [x.strip() for x in re.split(r"\s+(?:and|&)\s+", m.group(1)) if x.strip()]
+            if names and all(1 < len(x.split()) <= 4 and not looks_like_junk_author(x) for x in names):
+                return [name_case(x) for x in names]
     return []
+
+
+_COPYRIGHT_HOLDER_RE = re.compile(
+    r"^(?:copyright\s*)?(?:©|\(c\))\s*(?:\d{4}(?:\s*[-–,]\s*\d{4})*\s*,?\s*)?(?:by\s+)?"
+    r"([A-Z][\w.'\- ]+?(?:\s+(?:and|&)\s+[A-Z][\w.'\- ]+?)?)\s*(?:[,.;]|\d{4}|$)", re.I)
+_ORG_RE = re.compile(r"\b(press|books?|publish\w*|inc|ltd|llc|limited|house|group|media|corp\w*|"
+                     r"company|university|editions?|verlag|foundation|trust|estate)\b", re.I)
 
 
 _STOPWORDS = {

@@ -1,6 +1,6 @@
 """Stage 2: find a book's real structure (chapters, parts, front/back matter, junk).
 
-`detect_structure` asks Claude when credentials are available and otherwise (or on any AI
+`detect_structure` asks the AI provider (Gemini or Claude) when credentials are available and otherwise (or on any AI
 failure) uses the rule-based detector in `heuristic.py`. Both results go through
 `repair.repair_structure`, so callers always get a well-formed BookStructure.
 """
@@ -13,9 +13,9 @@ from typing import Any, Callable, Literal, get_args
 from pydantic import BaseModel, ValidationError
 
 from rebind.models import BookStructure, RawBook, Section, SectionKind, Subheading
-from rebind.ai.client import AIError, AIOutputTooLong, get_client, parse_call
+from rebind.ai.client import AIError, AIOutputTooLong, get_client, parse_call, provider_name
 from rebind.ai.heuristic import (
-    analyze_blocks, detect_heuristic, guess_language,
+    analyze_blocks, detect_heuristic, find_junk, guess_language,
 )
 from rebind.ai.outline import chunk_lines, estimate_tokens, first_block_id, last_block_id, outline_lines
 from rebind.ai.repair import StructureRejected, repair_structure
@@ -117,10 +117,13 @@ def detect_structure(raw: RawBook, *, use_ai: bool = True, progress: Progress | 
         return heur
     client = client or get_client()
     if client is None:
-        heur.notes.append("AI unavailable (no Anthropic credentials); used rule-based detection.")
+        heur.notes.append("AI unavailable (no API key); used rule-based detection.")
         return heur
     try:
         ai = _detect_ai(raw, client, heur, p)
+        # Unambiguous junk (watermarks, repeated web footers, PDF running headers) goes even when
+        # the model did not list it: the outline it reads may not show every occurrence.
+        ai.drop_blocks = sorted(set(ai.drop_blocks) | find_junk(raw))
         result = repair_structure(raw, ai)
         _fill_missing_guesses(result, heur, raw)
         p("structure", 0.95, f"AI found {len(result.sections)} sections")
@@ -157,10 +160,14 @@ def _detect_ai(raw: RawBook, client: Any, heur: BookStructure, p: Progress) -> B
     return merge_chunk_results(parts, chunks)
 
 
+_PROVIDER_LABELS = {"gemini": "Gemini", "anthropic": "Claude"}
+
+
 def _ask_chunk(client: Any, header: str, lines: list[str], i: int, total: int,
                p: Progress) -> AIStructure:
-    p("structure", 0.1 + 0.8 * i / max(total, 1), f"Asking Claude ({i + 1}/{total})"
-      if total > 1 else "Asking Claude to read the book's structure")
+    who = _PROVIDER_LABELS.get(provider_name() or "", "the AI")
+    p("structure", 0.1 + 0.8 * i / max(total, 1), f"Asking {who} ({i + 1}/{total})"
+      if total > 1 else f"Asking {who} to read the book's structure")
     scope = ""
     if total > 1:
         scope = (f"\nThis is part {i + 1} of {total} of the outline (blocks "

@@ -442,3 +442,182 @@ def test_chunked_ai_results_are_merged(monkeypatch):
     assert len(Msgs.calls) > 1
     assert [s.start_block for s in st.sections] == chapter_starts
     assert "part 1 of" in Msgs.calls[0]["messages"][0]["content"]
+
+
+@pytest.mark.parametrize("env, who", [({"GEMINI_API_KEY": "x"}, "Gemini"),
+                                      ({"ANTHROPIC_API_KEY": "x"}, "Claude"), ({}, "the AI")])
+def test_progress_names_the_active_provider(monkeypatch, env, who):
+    for k, v in env.items():
+        monkeypatch.setenv(k, v)
+    raw, ids = messy_pdf()
+    progress = []
+    S.detect_structure(raw, client=fake_client(reply(ai_answer(ids))),
+                       progress=lambda *a: progress.append(a))
+    asking = [m for _, _, m in progress if m.startswith("Asking")]
+    assert asking and all(m.startswith(f"Asking {who} ") for m in asking)
+
+
+# --------------------------------------------------------------------------- QA regressions
+
+
+def test_printed_toc_stops_where_the_book_begins():
+    """The contents run used to swallow the 'About the Author' / 'Also by' / dedication pages
+    that follow it, and with them the first chapter."""
+    from rebind.ai.heuristic import find_printed_toc
+
+    m = BookMaker("epub")
+    toc = m.add("Contents", font_ratio=1.6, source_tag="h2")
+    for t in ("About the Author", "The Flood", "Rising Water", "Copyright"):
+        m.add(t)
+    about = m.add("About the Author", font_ratio=1.4, source_tag="h2")
+    m.add("Ada Fairweather lives by a river. " * 8)  # prose: the book has begun
+    also = m.add("Also by Ada Fairweather")
+    m.add("The Silent Lake")
+    m.add("For my mother")
+    for t in ("The Flood", "Rising Water"):
+        m.add(t, font_ratio=1.6, source_tag="h1")
+        m.body(5)
+    m.add("Copyright", font_ratio=1.4, source_tag="h2")
+    raw = RawBook(source_format="epub", source_name="x.epub", blocks=m.blocks)
+    start, end = find_printed_toc(raw, set())
+    assert start == toc and end < about < also
+
+
+def test_repair_never_lets_a_dropped_toc_claim_a_chapter():
+    m = BookMaker()
+    m.add("Title")
+    toc_lines = [m.add("Contents"), m.add("The Flood 3"), m.add("Rising Water 9")]
+    ch1 = m.add("The Flood", font_ratio=1.6)
+    m.body(3)
+    ch2 = m.add("Rising Water", font_ratio=1.6)
+    m.body(3)
+    raw = RawBook(source_format="pdf", source_name="x.pdf", blocks=m.blocks)
+    st = repair_structure(raw, BookStructure(sections=[
+        Section(kind="titlepage", title="T", start_block=0, end_block=0),
+        Section(kind="toc", title="Contents", start_block=toc_lines[0], end_block=toc_lines[-1]),
+        Section(kind="chapter", title="The Flood", start_block=ch1, end_block=ch1),
+        Section(kind="chapter", title="Rising Water", start_block=ch2, end_block=ch2),
+    ], drop_blocks=toc_lines))
+    assert [(s.kind, s.start_block) for s in st.sections] == [
+        ("titlepage", 0), ("chapter", ch1), ("chapter", ch2)]
+
+
+def test_repair_collision_keeps_the_section_whose_text_is_built():
+    m = BookMaker()
+    m.add("For my mother")
+    m.body(3)
+    raw = RawBook(source_format="pdf", source_name="x.pdf", blocks=m.blocks)
+    st = repair_structure(raw, BookStructure(sections=[
+        Section(kind="titlepage", title="Title Page", start_block=0, end_block=0),
+        Section(kind="dedication", title="Dedication", start_block=0, end_block=0),
+    ]))
+    assert [s.kind for s in st.sections] == ["dedication"]
+
+
+def test_source_toc_tail_trimmed_and_numbered_titles_labelled():
+    from rebind.ai.heuristic import classify_kind, sections_from_source_toc, usable_source_toc
+
+    m = BookMaker("epub")
+    starts = []
+    for t in ("Title Page", "Also by Ada", "1 The Flood", "2 Rising Water", "3 The End"):
+        starts.append(m.add(t, font_ratio=1.6, source_tag="h1"))
+        m.body(4)
+    toc = [TocEntry(title=t, block_id=b) for t, b in zip(
+        ("Title Page", "Also by Ada", "1 The Flood", "2 Rising Water", "3 The End"), starts)]
+    toc += [TocEntry(title="1", block_id=starts[2] + 2)]  # converter-added footnote anchor
+    raw = RawBook(source_format="epub", source_name="x.epub", blocks=m.blocks, source_toc=toc)
+    assert usable_source_toc(raw) == toc[:-1]
+    assert source_toc_trustworthy(raw)
+    secs = sections_from_source_toc(raw, set())
+    assert [(s.kind, s.label, s.title) for s in secs] == [
+        ("titlepage", None, "Title Page"), ("other", None, "Also by Ada"),
+        ("chapter", "Chapter 1", "The Flood"), ("chapter", "Chapter 2", "Rising Water"),
+        ("chapter", "Chapter 3", "The End")]
+    assert classify_kind("", "Follow Penguin") == "other"
+    assert classify_kind("", "Half Title") == "halftitle"
+
+
+def test_repeated_web_footer_and_toc_widget_are_junk_and_title_skips_contents():
+    from rebind.ai.heuristic import find_junk, guess_title
+
+    m = BookMaker()
+    m.add("Network Things", font_ratio=1.4)
+    m.add("Contents", font_ratio=1.6, bold=True)
+    for t in ("1. Architecture", "2. Sockets", "3. HTTP"):
+        m.add(t, font_ratio=1.4, bold=True)
+    m.add(LOREM)
+    footers, widgets = [], []
+    for t in ("Architecture", "Sockets", "HTTP"):
+        m.add(f"Chapter {t}", font_ratio=2.0)
+        widgets.append(m.add("Show table of contents"))
+        m.body(3)
+        footers.append(m.add("Copyright Jan Example, jan@example.name"))
+    raw = RawBook(source_format="pdf", source_name="x.pdf", blocks=m.blocks)
+    junk = find_junk(raw)
+    assert set(widgets[1:] + footers[1:]) <= junk and footers[0] not in junk
+    assert guess_title(raw) == "Network Things"
+
+
+def test_captioned_gutenberg_entries_contents_dot_and_title_from_file_name():
+    from rebind.ai.heuristic import (
+        classify_kind, find_printed_toc, guess_title, sections_from_source_toc,
+    )
+
+    m = BookMaker("epub")
+    starts = []
+    for t in ("Chapter I", "He rode a black horse. CHAPTER II.", "Covering a screen. CHAPTER III."):
+        starts.append(m.add(t, font_ratio=1.6, source_tag="h2"))
+        m.body(3)
+    toc = [TocEntry(title=m.blocks[b].text, block_id=b) for b in starts]
+    raw = RawBook(source_format="epub", source_name="x.epub", blocks=m.blocks, source_toc=toc)
+    assert [(s.kind, s.title) for s in sections_from_source_toc(raw, set())] == [
+        ("chapter", "Chapter I"), ("chapter", "Chapter II"), ("chapter", "Chapter III")]
+    assert classify_kind("", "Contents.") == "toc"
+
+    m = BookMaker()
+    m.add("Rivers of Code", font_ratio=1.33)
+    m.add("CONTENTS.")
+    for t in ("I. THE SOURCE . . . . 1", "II. THE DELTA . . . . 9", "III. THE SEA . . . . 20"):
+        m.add(t)
+    m.add("Changes", font_ratio=1.56, bold=True)
+    m.body(3)
+    raw = RawBook(source_format="pdf", source_name="Rivers of code.pdf", blocks=m.blocks)
+    assert find_printed_toc(raw, set()) == (1, 4)
+    assert guess_title(raw) == "Rivers of Code"  # not the bigger "Changes" heading
+
+
+def test_authors_from_copyright_holder_line():
+    from rebind.ai.heuristic import guess_authors
+
+    def authors(line):
+        raw = RawBook(source_format="pdf", source_name="x.pdf",
+                      blocks=[Block(id=0, text="Some Title"), Block(id=1, text=line)])
+        return guess_authors(raw)
+
+    assert authors("Copyright © Jan Example, jan@example.name") == ["Jan Example"]
+    assert authors("Copyright © Ann Lee and Bo Chan 2012") == ["Ann Lee", "Bo Chan"]
+    assert authors("Copyright © 2016 Penguin Random House") == []
+
+
+def test_printed_toc_with_repeating_label_lines_is_found_whole():
+    from rebind.ai.heuristic import find_printed_toc
+
+    m = BookMaker()
+    toc = m.add("Contents", font_ratio=1.6)
+    for part in ("Part One", "Part Two"):
+        m.add(part)
+        for n, t in (("Chapter One", "The Flood"), ("Chapter Two", "Rising Water")):
+            m.add(n)
+            m.add(f"{t} {part[-3:]}")
+    last = len(m.blocks) - 1
+    m.body(3)
+    raw = RawBook(source_format="pdf", source_name="x.pdf", blocks=m.blocks)
+    assert find_printed_toc(raw, set()) == (toc, last)
+
+
+def test_ai_path_still_drops_unambiguous_junk_the_model_missed():
+    raw, ids = messy_pdf()
+    answer = ai_answer(ids)
+    answer.drop_blocks = []  # the model forgot the watermark
+    st = S.detect_structure(raw, client=fake_client(reply(answer)))
+    assert st.method == "ai" and ids["ocean"] in st.drop_blocks

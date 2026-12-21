@@ -2,7 +2,7 @@
 
     <root>/<job_id>/
         job.json        status, progress, options, drop toggles, build result
-        input.pdf|epub  the upload
+        input.pdf|epub  the upload (its original name is Job.filename)
         analysis.json   the (edited) Analysis, so a restart can pick up where the user was
         work/           scratch space for the pipeline (images, covers, ...)
         <Author - Title>.epub
@@ -13,7 +13,6 @@ from __future__ import annotations
 import json
 import logging
 import os
-import re
 import shutil
 import threading
 import time
@@ -209,10 +208,9 @@ class JobStore:
         shutil.rmtree(self.dir(job_id), ignore_errors=True)
 
     def input_path(self, job: Job) -> str:
-        # Keep the original file name: ingest reports it as RawBook.source_name.
-        stem, ext = os.path.splitext(os.path.basename(job.filename))
-        stem = re.sub(r'[\\/:*?"<>|\x00-\x1f]+', " ", stem).strip(" .") or "book"
-        return os.path.join(self.dir(job.id), "source", stem[:120] + ext.lower())
+        # A fixed name on disk; the original name reaches ingest as `source_name`.
+        ext = os.path.splitext(job.filename)[1].lower()
+        return os.path.join(self.dir(job.id), "input" + ext)
 
     def _progress(self, job: Job):
         last = [0.0]
@@ -237,7 +235,8 @@ class JobStore:
         try:
             analysis = pipeline.analyze(self.input_path(job), self.workdir(job.id),
                                         use_ai=job.use_ai, online=job.online,
-                                        progress=self._progress(job))
+                                        progress=self._progress(job),
+                                        source_name=job.filename)
         except Exception as exc:
             log.exception("analysis failed for job %s", job.id)
             with self._lock:
