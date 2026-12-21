@@ -5,6 +5,22 @@ description = "Turn messy PDFs and EPUBs into clean, properly structured, publis
 readme = "README.md"
 requires-python = ">=3.11"
 license = { text = "MIT" }
+authors = [{ name = "Armaan Shukla" }]
+keywords = ["epub", "ebook", "pdf-to-epub", "kindle", "apple-books", "calibre", "ebook-formatting", "gemini", "claude"]
+classifiers = [
+    "Development Status :: 4 - Beta",
+    "Environment :: Console",
+    "Environment :: Web Environment",
+    "Intended Audience :: End Users/Desktop",
+    "License :: OSI Approved :: MIT License",
+    "Operating System :: OS Independent",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Topic :: Text Processing :: Markup :: HTML",
+    "Topic :: Utilities",
+]
 dependencies = [
     "pymupdf>=1.24",
     "ebooklib>=0.18",
@@ -20,6 +36,11 @@ dependencies = [
     "python-multipart>=0.0.9",
     "jinja2>=3.1",
 ]
+
+[project.urls]
+Homepage = "https://github.com/ice-009/rebind"
+Issues = "https://github.com/ice-009/rebind/issues"
+Changelog = "https://github.com/ice-009/rebind/blob/main/CHANGELOG.md"
 
 [project.optional-dependencies]
 dev = ["pytest>=8.0"]

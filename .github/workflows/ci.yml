@@ -10,7 +10,7 @@ jobs:
       matrix:
         python: ["3.11", "3.12", "3.13"]
     steps:
-      - uses: actions/checkout@v4
-      - uses: astral-sh/setup-uv@v5
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v10
       - run: uv venv --python ${{ matrix.python }} && uv pip install -e '.[dev]'
       - run: uv run --no-sync pytest -q
