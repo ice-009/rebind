@@ -12,7 +12,7 @@ from rebind.models import Block, BookStructure, RawBook, Section, TocEntry
 from rebind.ai import structure as S
 from rebind.ai.heuristic import source_toc_trustworthy
 from rebind.ai.outline import chunk_lines, outline_lines
-from rebind.ai.heuristic import analyze_blocks
+from rebind.ai.heuristic import analyze_blocks, group_headings
 from rebind.ai.repair import StructureRejected, repair_structure
 from rebind.ai.text import clean_display_title, name_case
 
@@ -42,6 +42,25 @@ class BookMaker:
 
     def raw(self, **kw) -> RawBook:
         return RawBook(source_format=self.fmt, source_name="book.pdf", blocks=self.blocks, **kw)
+
+
+@pytest.mark.parametrize("fmt,page,title,later,expected", [
+    ("pdf", 282, "Forever And Always 282", None, "Forever And Always"),
+    ("epub", 3, "Forever And Always 282", "Forever And Always", "Forever And Always"),
+    ("epub", 3, "Route 3", None, "Route 3"),
+    ("pdf", 8, "Route 66", None, "Route 66"),
+    ("pdf", 8, "Chapter 8", None, "Chapter 8"),
+])
+def test_heading_page_suffix_needs_evidence(fmt, page, title, later, expected):
+    m = BookMaker(fmt)
+    m.add(title, page=page, font_ratio=1.8, bold=True)
+    m.body(4)
+    if later:
+        m.add(later, page=page + 1, font_ratio=1.8, bold=True)
+    raw = m.raw()
+    groups = group_headings(raw, analyze_blocks(raw))
+    assert groups[0].texts == [expected]
+    assert raw.blocks[0].text == title
 
 
 def messy_pdf() -> tuple[RawBook, dict]:

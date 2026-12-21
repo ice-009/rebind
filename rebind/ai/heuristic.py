@@ -332,10 +332,23 @@ def group_headings(raw: RawBook, an: Analysis, threshold: int = 3,
     groups: list[HeadingGroup] = []
     author_keys = {fold(a) for a in authors or []}
     cur: list[Block] = []
+    last_heading = {fold(b.text): b.id for b in raw.blocks
+                    if an.scores.get(b.id, 0) >= threshold and len(b.text) < 80}
+
+    def heading_text(b: Block) -> str:
+        text = b.text.strip()
+        if len(text) < 80 and text and text[-1].isdigit():
+            title = strip_page_number(text, aggressive=True)
+            if title != text:
+                # EPUB page numbers are spine indices, not printed page numbers.
+                on_page = raw.source_format == "pdf" and text.endswith(f" {b.page}")
+                if on_page or last_heading.get(fold(title), -1) > b.id:
+                    return clean_display_title(title)
+        return clean_display_title(text)
 
     def flush():
         if cur:
-            groups.append(_make_group(cur))
+            groups.append(_make_group(cur, [heading_text(b) for b in cur]))
             cur.clear()
 
     for b in raw.blocks:
@@ -365,8 +378,7 @@ def _is_author_line(text: str, author_keys: set[str]) -> bool:
     return bool(author_keys) and (f in author_keys or (f.startswith("by ") and f[3:] in author_keys))
 
 
-def _make_group(blocks: list[Block]) -> HeadingGroup:
-    texts = [clean_display_title(b.text) for b in blocks]
+def _make_group(blocks: list[Block], texts: list[str]) -> HeadingGroup:
     g = HeadingGroup(blocks=[b.id for b in blocks], texts=texts,
                      strength=max(_strength(b) for b in blocks))
     label, title = split_label_title(texts)
