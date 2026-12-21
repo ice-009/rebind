@@ -208,7 +208,13 @@ def cmd_serve(args) -> int:
               f"try another --port", file=sys.stderr)
         return 1
     app = create_app(args.workroot)
-    print(f"Rebind is running at http://{args.host}:{args.port}  (Ctrl+C to stop)")
+    url = f"http://{args.host}:{args.port}"
+    print(f"Rebind is running at {url}  (Ctrl+C to stop)")
+    if args.open:
+        import threading
+        import webbrowser
+
+        threading.Timer(1.0, webbrowser.open, args=(url,)).start()
     if credentials_available():
         print(f"AI: {describe_provider()}")
     else:
@@ -248,6 +254,8 @@ def build_parser() -> argparse.ArgumentParser:
     serve.add_argument("--port", type=int, default=8000)
     serve.add_argument("--workroot", default=None,
                        help="where jobs are stored (default: ~/.cache/rebind/jobs)")
+    serve.add_argument("--no-open", dest="open", action="store_false",
+                       help="don't open the web app in your browser")
     serve.set_defaults(func=cmd_serve)
     return parser
 

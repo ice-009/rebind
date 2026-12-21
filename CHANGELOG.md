@@ -1,6 +1,8 @@
 # Changelog
 
-## Unreleased
+## 0.1.1 — 2026-12-21
+
+- **New:** `rebind serve` opens the web app in your browser (`--no-open` to skip).
 
 - **Fixed:** with AI off (`--no-ai` / the web toggle) the metadata step no longer asks the AI to
   pick a match or write a blurb (it used to send text to the provider and wait on its rate limit).

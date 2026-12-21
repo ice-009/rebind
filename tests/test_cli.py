@@ -116,13 +116,39 @@ def test_convert_never_overwrites_epub_input(fake, tmp_path, monkeypatch):
     assert (tmp_path / "Jane Doe - A Tale (Rebind).epub").exists()
 
 
-def test_serve_invokes_uvicorn(monkeypatch, tmp_path):
-    import uvicorn
+class _NowTimer:
+    """threading.Timer stand-in that runs immediately."""
 
-    seen = {}
+    def __init__(self, _delay, fn, args=()):
+        self.fn, self.args = fn, args
+
+    def start(self):
+        self.fn(*self.args)
+
+
+def test_serve_invokes_uvicorn_and_opens_browser(monkeypatch, tmp_path):
+    import threading
+    import uvicorn
+    import webbrowser
+
+    seen, opened = {}, []
     monkeypatch.setattr(uvicorn, "run", lambda app, **kw: seen.update(app=app, **kw))
+    monkeypatch.setattr(threading, "Timer", _NowTimer)
+    monkeypatch.setattr(webbrowser, "open", opened.append)
     assert cli.main(["serve", "--port", "8123", "--workroot", str(tmp_path)]) == 0
     assert seen["port"] == 8123 and seen["host"] == "127.0.0.1"
+    assert opened == ["http://127.0.0.1:8123"]
+
+
+def test_serve_no_open(monkeypatch, tmp_path):
+    import uvicorn
+    import webbrowser
+
+    opened = []
+    monkeypatch.setattr(uvicorn, "run", lambda app, **kw: None)
+    monkeypatch.setattr(webbrowser, "open", opened.append)
+    assert cli.main(["serve", "--no-open", "--port", "8124", "--workroot", str(tmp_path)]) == 0
+    assert opened == []
 
 
 def test_help_and_module_entry():

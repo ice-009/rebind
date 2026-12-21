@@ -30,7 +30,7 @@ and cover, a real table of contents, and works with Kindle (Send to Kindle) and 
 No install needed if you have [uv](https://docs.astral.sh/uv/):
 
 ```sh
-uvx rebind serve                         # then open http://127.0.0.1:8000
+uvx rebind serve                         # opens http://127.0.0.1:8000 in your browser
 uvx rebind convert "messy book.pdf"      # writes "Author - Title.epub" next to it
 ```
 
@@ -83,7 +83,7 @@ matches) so you can inspect it.
 ### `rebind serve`
 
 ```
-rebind serve [--host 127.0.0.1] [--port 8000] [--workroot DIR]
+rebind serve [--host 127.0.0.1] [--port 8000] [--workroot DIR] [--no-open]
 ```
 
 Here is how to use the web app:

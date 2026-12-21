@@ -1,6 +1,6 @@
 [project]
 name = "rebind"
-version = "0.1.0"
+version = "0.1.1"
 description = "Turn messy PDFs and EPUBs into clean, properly structured, publisher-quality EPUBs."
 readme = "README.md"
 requires-python = ">=3.11"
